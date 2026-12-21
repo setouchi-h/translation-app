@@ -1,5 +1,22 @@
 const TEXT_TRANSLATION_URL = 'https://api.openai.com/v1/responses'
-const TEXT_TRANSLATION_MODEL = process.env.OPENAI_TEXT_TRANSLATION_MODEL || 'gpt-4.1-nano'
+const DEFAULT_TEXT_TRANSLATION_MODEL = 'gpt-6-luna'
+const DEFAULT_TEXT_TRANSLATION_REASONING_EFFORT = 'none'
+
+// The environment is read per request: .env and .env.local are loaded after this module
+// is imported, so values captured at import time would miss them.
+function getTextTranslationModel(): string {
+  return process.env.OPENAI_TEXT_TRANSLATION_MODEL || DEFAULT_TEXT_TRANSLATION_MODEL
+}
+
+// Current OpenAI text models reason by default (effort "medium"), which delays the first
+// token and spends max_output_tokens on reasoning. Translation does not need it. Set the
+// variable to an empty string to omit the parameter for a model that rejects it.
+function getTextTranslationReasoningEffort(): string {
+  return (
+    process.env.OPENAI_TEXT_TRANSLATION_REASONING_EFFORT ??
+    DEFAULT_TEXT_TRANSLATION_REASONING_EFFORT
+  )
+}
 
 export type TextTranslationRequest = {
   text: string
@@ -52,13 +69,20 @@ type ResponsesApiStreamEvent = {
   }
 }
 
-function buildTextTranslationBody(text: string, stream: boolean): Record<string, unknown> {
+function buildTextTranslationBody(
+  text: string,
+  model: string,
+  stream: boolean
+): Record<string, unknown> {
+  const reasoningEffort = getTextTranslationReasoningEffort()
+
   return {
-    model: TEXT_TRANSLATION_MODEL,
+    model,
     instructions:
       'Translate the user-provided Japanese text into natural English. Return only the English translation. Preserve line breaks when useful.',
     input: text,
     max_output_tokens: 1200,
+    ...(reasoningEffort ? { reasoning: { effort: reasoningEffort } } : {}),
     stream
   }
 }
@@ -89,11 +113,12 @@ export async function translateJapaneseTextToEnglish(
     throw new Error('OPENAI_API_KEY is not set.')
   }
 
+  const model = getTextTranslationModel()
   const text = request.text.trim()
   if (!text) {
     return {
       text: '',
-      model: TEXT_TRANSLATION_MODEL
+      model
     }
   }
 
@@ -103,7 +128,7 @@ export async function translateJapaneseTextToEnglish(
       Authorization: `Bearer ${apiKey}`,
       'Content-Type': 'application/json'
     },
-    body: JSON.stringify(buildTextTranslationBody(text, false))
+    body: JSON.stringify(buildTextTranslationBody(text, model, false))
   })
 
   const payload = (await response.json().catch(() => ({}))) as ResponsesApiResponse
@@ -123,7 +148,7 @@ export async function translateJapaneseTextToEnglish(
 
   return {
     text: translatedText,
-    model: TEXT_TRANSLATION_MODEL
+    model
   }
 }
 
@@ -175,13 +200,14 @@ export async function streamJapaneseTextToEnglish(
     throw new Error('OPENAI_API_KEY is not set.')
   }
 
+  const model = getTextTranslationModel()
   const text = request.text.trim()
   if (!text) {
-    onEvent({ type: 'done', requestId: request.requestId, text: '', model: TEXT_TRANSLATION_MODEL })
+    onEvent({ type: 'done', requestId: request.requestId, text: '', model })
     return
   }
 
-  onEvent({ type: 'started', requestId: request.requestId, model: TEXT_TRANSLATION_MODEL })
+  onEvent({ type: 'started', requestId: request.requestId, model })
 
   const response = await fetch(TEXT_TRANSLATION_URL, {
     method: 'POST',
@@ -189,7 +215,7 @@ export async function streamJapaneseTextToEnglish(
       Authorization: `Bearer ${apiKey}`,
       'Content-Type': 'application/json'
     },
-    body: JSON.stringify(buildTextTranslationBody(text, true)),
+    body: JSON.stringify(buildTextTranslationBody(text, model, true)),
     signal
   })
 
@@ -235,8 +261,7 @@ export async function streamJapaneseTextToEnglish(
         type: 'done',
         requestId: request.requestId,
         text: translatedText,
-        model:
-          typeof event.response?.model === 'string' ? event.response.model : TEXT_TRANSLATION_MODEL
+        model: typeof event.response?.model === 'string' ? event.response.model : model
       })
     }
   }
@@ -271,7 +296,7 @@ export async function streamJapaneseTextToEnglish(
         type: 'done',
         requestId: request.requestId,
         text: translatedText,
-        model: TEXT_TRANSLATION_MODEL
+        model
       })
     }
   } catch (error) {
