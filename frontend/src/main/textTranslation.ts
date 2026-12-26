@@ -1,21 +1,10 @@
 const TEXT_TRANSLATION_URL = 'https://api.openai.com/v1/responses'
 const DEFAULT_TEXT_TRANSLATION_MODEL = 'gpt-6-luna'
-const DEFAULT_TEXT_TRANSLATION_REASONING_EFFORT = 'none'
 
 // The environment is read per request: .env and .env.local are loaded after this module
 // is imported, so values captured at import time would miss them.
 function getTextTranslationModel(): string {
   return process.env.OPENAI_TEXT_TRANSLATION_MODEL || DEFAULT_TEXT_TRANSLATION_MODEL
-}
-
-// Current OpenAI text models reason by default (effort "medium"), which delays the first
-// token and spends max_output_tokens on reasoning. Translation does not need it. Set the
-// variable to an empty string to omit the parameter for a model that rejects it.
-function getTextTranslationReasoningEffort(): string {
-  return (
-    process.env.OPENAI_TEXT_TRANSLATION_REASONING_EFFORT ??
-    DEFAULT_TEXT_TRANSLATION_REASONING_EFFORT
-  )
 }
 
 export type TextTranslationRequest = {
@@ -63,9 +52,6 @@ type ResponsesApiResponse = {
 type ResponsesApiStreamEvent = {
   type?: unknown
   delta?: unknown
-  text?: unknown
-  output_index?: unknown
-  content_index?: unknown
   response?: {
     model?: unknown
     incomplete_details?: ResponsesApiIncompleteDetails
@@ -83,15 +69,15 @@ function buildTextTranslationBody(
   model: string,
   stream: boolean
 ): Record<string, unknown> {
-  const reasoningEffort = getTextTranslationReasoningEffort()
-
   return {
     model,
     instructions:
       'Translate the user-provided Japanese text into natural English. Return only the English translation. Preserve line breaks when useful.',
     input: text,
     max_output_tokens: 1200,
-    ...(reasoningEffort ? { reasoning: { effort: reasoningEffort } } : {}),
+    // Current models reason by default, which delays the first token and spends
+    // max_output_tokens on reasoning. Translation does not need it.
+    reasoning: { effort: 'none' },
     stream
   }
 }
@@ -262,13 +248,8 @@ export async function streamJapaneseTextToEnglish(
   const reader = response.body.getReader()
   const decoder = new TextDecoder()
   let buffer = ''
-  // Text arrives in parts, each identified by its output item and its position in that
-  // item. Insertion order is arrival order, which is the order of the output.
-  const textParts = new Map<string, string>()
+  let translatedText = ''
   let completed = false
-
-  const getTextPartKey = (event: ResponsesApiStreamEvent): string =>
-    `${String(event.output_index)}:${String(event.content_index)}`
 
   const handleEvent = (event: ResponsesApiStreamEvent): void => {
     const streamError = readStreamError(event)
@@ -280,16 +261,11 @@ export async function streamJapaneseTextToEnglish(
       throw new Error(describeIncompleteResponse(event.response?.incomplete_details))
     }
 
+    // The deltas carry the whole text. response.output_text.done only repeats one text
+    // part, so it must not replace what has been collected.
     if (event.type === 'response.output_text.delta' && typeof event.delta === 'string') {
-      const key = getTextPartKey(event)
-      textParts.set(key, (textParts.get(key) ?? '') + event.delta)
+      translatedText += event.delta
       onEvent({ type: 'delta', requestId: request.requestId, delta: event.delta })
-      return
-    }
-
-    // Finalizes one text part, not the whole response.
-    if (event.type === 'response.output_text.done' && typeof event.text === 'string') {
-      textParts.set(getTextPartKey(event), event.text)
       return
     }
 
@@ -298,7 +274,7 @@ export async function streamJapaneseTextToEnglish(
       onEvent({
         type: 'done',
         requestId: request.requestId,
-        text: [...textParts.values()].join(''),
+        text: translatedText,
         model: typeof event.response?.model === 'string' ? event.response.model : model
       })
     }
