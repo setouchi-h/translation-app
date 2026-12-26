@@ -1,5 +1,11 @@
 const TEXT_TRANSLATION_URL = 'https://api.openai.com/v1/responses'
-const TEXT_TRANSLATION_MODEL = process.env.OPENAI_TEXT_TRANSLATION_MODEL || 'gpt-4.1-nano'
+const DEFAULT_TEXT_TRANSLATION_MODEL = 'gpt-6-luna'
+
+// The environment is read per request: .env and .env.local are loaded after this module
+// is imported, so values captured at import time would miss them.
+function getTextTranslationModel(): string {
+  return process.env.OPENAI_TEXT_TRANSLATION_MODEL || DEFAULT_TEXT_TRANSLATION_MODEL
+}
 
 export type TextTranslationRequest = {
   text: string
@@ -29,20 +35,26 @@ type ResponsesApiOutputItem = {
   content?: unknown
 }
 
+type ResponsesApiIncompleteDetails = {
+  reason?: unknown
+} | null
+
 type ResponsesApiResponse = {
+  status?: unknown
+  incomplete_details?: ResponsesApiIncompleteDetails
   output_text?: unknown
   output?: unknown
   error?: {
     message?: unknown
-  }
+  } | null
 }
 
 type ResponsesApiStreamEvent = {
   type?: unknown
   delta?: unknown
-  text?: unknown
   response?: {
     model?: unknown
+    incomplete_details?: ResponsesApiIncompleteDetails
     error?: {
       message?: unknown
     } | null
@@ -52,15 +64,36 @@ type ResponsesApiStreamEvent = {
   }
 }
 
-function buildTextTranslationBody(text: string, stream: boolean): Record<string, unknown> {
+function buildTextTranslationBody(
+  text: string,
+  model: string,
+  stream: boolean
+): Record<string, unknown> {
   return {
-    model: TEXT_TRANSLATION_MODEL,
+    model,
     instructions:
       'Translate the user-provided Japanese text into natural English. Return only the English translation. Preserve line breaks when useful.',
     input: text,
     max_output_tokens: 1200,
+    // Current models reason by default, which delays the first token and spends
+    // max_output_tokens on reasoning. Translation does not need it.
+    reasoning: { effort: 'none' },
     stream
   }
+}
+
+// A response that stops early (for example at max_output_tokens) is reported as
+// "incomplete", not as an error, and may carry partial text or none at all.
+function describeIncompleteResponse(details: ResponsesApiIncompleteDetails | undefined): string {
+  const reason = details?.reason
+
+  if (reason === 'max_output_tokens') {
+    return 'The translation was cut off at the output limit. Try a shorter text.'
+  }
+
+  return typeof reason === 'string'
+    ? `OpenAI stopped the translation before it finished (${reason}).`
+    : 'OpenAI stopped the translation before it finished.'
 }
 
 function extractOutputText(payload: ResponsesApiResponse): string {
@@ -89,11 +122,12 @@ export async function translateJapaneseTextToEnglish(
     throw new Error('OPENAI_API_KEY is not set.')
   }
 
+  const model = getTextTranslationModel()
   const text = request.text.trim()
   if (!text) {
     return {
       text: '',
-      model: TEXT_TRANSLATION_MODEL
+      model
     }
   }
 
@@ -103,7 +137,7 @@ export async function translateJapaneseTextToEnglish(
       Authorization: `Bearer ${apiKey}`,
       'Content-Type': 'application/json'
     },
-    body: JSON.stringify(buildTextTranslationBody(text, false))
+    body: JSON.stringify(buildTextTranslationBody(text, model, false))
   })
 
   const payload = (await response.json().catch(() => ({}))) as ResponsesApiResponse
@@ -116,6 +150,10 @@ export async function translateJapaneseTextToEnglish(
     )
   }
 
+  if (payload.status === 'incomplete') {
+    throw new Error(describeIncompleteResponse(payload.incomplete_details))
+  }
+
   const translatedText = extractOutputText(payload)
   if (!translatedText) {
     throw new Error('OpenAI returned an empty translation.')
@@ -123,7 +161,7 @@ export async function translateJapaneseTextToEnglish(
 
   return {
     text: translatedText,
-    model: TEXT_TRANSLATION_MODEL
+    model
   }
 }
 
@@ -175,13 +213,14 @@ export async function streamJapaneseTextToEnglish(
     throw new Error('OPENAI_API_KEY is not set.')
   }
 
+  const model = getTextTranslationModel()
   const text = request.text.trim()
   if (!text) {
-    onEvent({ type: 'done', requestId: request.requestId, text: '', model: TEXT_TRANSLATION_MODEL })
+    onEvent({ type: 'done', requestId: request.requestId, text: '', model })
     return
   }
 
-  onEvent({ type: 'started', requestId: request.requestId, model: TEXT_TRANSLATION_MODEL })
+  onEvent({ type: 'started', requestId: request.requestId, model })
 
   const response = await fetch(TEXT_TRANSLATION_URL, {
     method: 'POST',
@@ -189,7 +228,7 @@ export async function streamJapaneseTextToEnglish(
       Authorization: `Bearer ${apiKey}`,
       'Content-Type': 'application/json'
     },
-    body: JSON.stringify(buildTextTranslationBody(text, true)),
+    body: JSON.stringify(buildTextTranslationBody(text, model, true)),
     signal
   })
 
@@ -218,14 +257,15 @@ export async function streamJapaneseTextToEnglish(
       throw new Error(streamError || 'OpenAI text translation failed while streaming.')
     }
 
+    if (event.type === 'response.incomplete') {
+      throw new Error(describeIncompleteResponse(event.response?.incomplete_details))
+    }
+
+    // The deltas carry the whole text. response.output_text.done only repeats one text
+    // part, so it must not replace what has been collected.
     if (event.type === 'response.output_text.delta' && typeof event.delta === 'string') {
       translatedText += event.delta
       onEvent({ type: 'delta', requestId: request.requestId, delta: event.delta })
-      return
-    }
-
-    if (event.type === 'response.output_text.done' && typeof event.text === 'string') {
-      translatedText = event.text
       return
     }
 
@@ -235,8 +275,7 @@ export async function streamJapaneseTextToEnglish(
         type: 'done',
         requestId: request.requestId,
         text: translatedText,
-        model:
-          typeof event.response?.model === 'string' ? event.response.model : TEXT_TRANSLATION_MODEL
+        model: typeof event.response?.model === 'string' ? event.response.model : model
       })
     }
   }
@@ -266,13 +305,10 @@ export async function streamJapaneseTextToEnglish(
       handleEvent(finalEvent)
     }
 
+    // The stream can end without an exception while the response is unfinished, so only
+    // response.completed confirms the translation.
     if (!completed) {
-      onEvent({
-        type: 'done',
-        requestId: request.requestId,
-        text: translatedText,
-        model: TEXT_TRANSLATION_MODEL
-      })
+      throw new Error('The translation stream ended before it finished.')
     }
   } catch (error) {
     if (signal?.aborted) {
