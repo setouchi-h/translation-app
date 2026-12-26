@@ -46,12 +46,18 @@ type ResponsesApiOutputItem = {
   content?: unknown
 }
 
+type ResponsesApiIncompleteDetails = {
+  reason?: unknown
+} | null
+
 type ResponsesApiResponse = {
+  status?: unknown
+  incomplete_details?: ResponsesApiIncompleteDetails
   output_text?: unknown
   output?: unknown
   error?: {
     message?: unknown
-  }
+  } | null
 }
 
 type ResponsesApiStreamEvent = {
@@ -60,6 +66,7 @@ type ResponsesApiStreamEvent = {
   text?: unknown
   response?: {
     model?: unknown
+    incomplete_details?: ResponsesApiIncompleteDetails
     error?: {
       message?: unknown
     } | null
@@ -85,6 +92,20 @@ function buildTextTranslationBody(
     ...(reasoningEffort ? { reasoning: { effort: reasoningEffort } } : {}),
     stream
   }
+}
+
+// A response that stops early (for example at max_output_tokens) is reported as
+// "incomplete", not as an error, and may carry partial text or none at all.
+function describeIncompleteResponse(details: ResponsesApiIncompleteDetails | undefined): string {
+  const reason = details?.reason
+
+  if (reason === 'max_output_tokens') {
+    return 'The translation was cut off at the output limit. Try a shorter text.'
+  }
+
+  return typeof reason === 'string'
+    ? `OpenAI stopped the translation before it finished (${reason}).`
+    : 'OpenAI stopped the translation before it finished.'
 }
 
 function extractOutputText(payload: ResponsesApiResponse): string {
@@ -139,6 +160,10 @@ export async function translateJapaneseTextToEnglish(
         ? payload.error.message
         : `OpenAI text translation failed (${response.status}).`
     )
+  }
+
+  if (payload.status === 'incomplete') {
+    throw new Error(describeIncompleteResponse(payload.incomplete_details))
   }
 
   const translatedText = extractOutputText(payload)
@@ -244,6 +269,10 @@ export async function streamJapaneseTextToEnglish(
       throw new Error(streamError || 'OpenAI text translation failed while streaming.')
     }
 
+    if (event.type === 'response.incomplete') {
+      throw new Error(describeIncompleteResponse(event.response?.incomplete_details))
+    }
+
     if (event.type === 'response.output_text.delta' && typeof event.delta === 'string') {
       translatedText += event.delta
       onEvent({ type: 'delta', requestId: request.requestId, delta: event.delta })
@@ -291,13 +320,10 @@ export async function streamJapaneseTextToEnglish(
       handleEvent(finalEvent)
     }
 
+    // The stream can end without an exception while the response is unfinished, so only
+    // response.completed confirms the translation.
     if (!completed) {
-      onEvent({
-        type: 'done',
-        requestId: request.requestId,
-        text: translatedText,
-        model
-      })
+      throw new Error('The translation stream ended before it finished.')
     }
   } catch (error) {
     if (signal?.aborted) {
