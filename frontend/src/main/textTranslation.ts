@@ -64,6 +64,8 @@ type ResponsesApiStreamEvent = {
   type?: unknown
   delta?: unknown
   text?: unknown
+  output_index?: unknown
+  content_index?: unknown
   response?: {
     model?: unknown
     incomplete_details?: ResponsesApiIncompleteDetails
@@ -260,8 +262,13 @@ export async function streamJapaneseTextToEnglish(
   const reader = response.body.getReader()
   const decoder = new TextDecoder()
   let buffer = ''
-  let translatedText = ''
+  // Text arrives in parts, each identified by its output item and its position in that
+  // item. Insertion order is arrival order, which is the order of the output.
+  const textParts = new Map<string, string>()
   let completed = false
+
+  const getTextPartKey = (event: ResponsesApiStreamEvent): string =>
+    `${String(event.output_index)}:${String(event.content_index)}`
 
   const handleEvent = (event: ResponsesApiStreamEvent): void => {
     const streamError = readStreamError(event)
@@ -274,13 +281,15 @@ export async function streamJapaneseTextToEnglish(
     }
 
     if (event.type === 'response.output_text.delta' && typeof event.delta === 'string') {
-      translatedText += event.delta
+      const key = getTextPartKey(event)
+      textParts.set(key, (textParts.get(key) ?? '') + event.delta)
       onEvent({ type: 'delta', requestId: request.requestId, delta: event.delta })
       return
     }
 
+    // Finalizes one text part, not the whole response.
     if (event.type === 'response.output_text.done' && typeof event.text === 'string') {
-      translatedText = event.text
+      textParts.set(getTextPartKey(event), event.text)
       return
     }
 
@@ -289,7 +298,7 @@ export async function streamJapaneseTextToEnglish(
       onEvent({
         type: 'done',
         requestId: request.requestId,
-        text: translatedText,
+        text: [...textParts.values()].join(''),
         model: typeof event.response?.model === 'string' ? event.response.model : model
       })
     }
