@@ -1,4 +1,4 @@
-import { BrowserWindow, screen, type Rectangle } from 'electron'
+import { BrowserWindow, screen, type Rectangle, type WebContents } from 'electron'
 import { readFileSync } from 'fs'
 import { writeFile } from 'fs/promises'
 import type { CaptionOverlayState } from '../shared/captions'
@@ -32,6 +32,10 @@ export class CaptionOverlay {
     private readonly boundsPath: string,
     private readonly onVisibilityChange: (visible: boolean) => void
   ) {}
+
+  isWebContents(webContents: WebContents): boolean {
+    return this.window?.webContents === webContents
+  }
 
   getState(): CaptionOverlayState {
     return this.state
@@ -98,7 +102,9 @@ export class CaptionOverlay {
       ...(process.platform === 'darwin' ? { type: 'panel' as const } : {}),
       webPreferences: {
         preload: PRELOAD_PATH,
-        sandbox: false
+        sandbox: true,
+        contextIsolation: true,
+        nodeIntegration: false
       }
     })
 

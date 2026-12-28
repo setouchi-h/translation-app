@@ -1,4 +1,3 @@
-import { ElectronAPI } from '@electron-toolkit/preload'
 import type { CaptureApp, CaptureEvent } from '../shared/capture'
 import type {
   AudioChunk,
@@ -67,7 +66,6 @@ type AppAPI = {
 
 declare global {
   interface Window {
-    electron: ElectronAPI
     api: AppAPI
   }
 }
