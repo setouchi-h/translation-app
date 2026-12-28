@@ -1,4 +1,4 @@
-import { app, shell, BrowserWindow, ipcMain } from 'electron'
+import { app, shell, BrowserWindow, ipcMain, session } from 'electron'
 import { existsSync } from 'fs'
 import { mkdir } from 'fs/promises'
 import { join } from 'path'
@@ -10,7 +10,12 @@ import type { AudioChunk, CaptionOverlayState, CaptionStartRequest } from '../sh
 import { AppAudioCapture, isAppAudioCaptureSupported, listCaptureApps } from './appAudioCapture'
 import { CaptionOverlay } from './captionOverlay'
 import { CaptionSession, getCaptionProvider } from './captionSession'
-import { loadRendererPage, PRELOAD_PATH } from './rendererPage'
+import {
+  isTrustedRendererFrame,
+  isTrustedRendererUrl,
+  loadRendererPage,
+  PRELOAD_PATH
+} from './rendererPage'
 import {
   translateJapaneseTextToEnglish,
   streamJapaneseTextToEnglish,
@@ -24,6 +29,39 @@ let isQuittingAfterStop = false
 let mainWindow: BrowserWindow | null = null
 let captionOverlay: CaptionOverlay | null = null
 const activeTextTranslations = new Map<string, AbortController>()
+
+function isTrustedMediaSource(
+  webContents: Electron.WebContents | null,
+  details: { isMainFrame: boolean; requestingUrl?: string; securityOrigin?: string },
+  requestingOrigin?: string
+): boolean {
+  if (webContents !== mainWindow?.webContents || !details.isMainFrame) return false
+  const { requestingUrl, securityOrigin } = details
+  if (!requestingUrl || !isTrustedRendererUrl(requestingUrl)) return false
+
+  // Chromium reports a pathless file origin. Only accept it after checking the exact page.
+  return [requestingOrigin, securityOrigin].every(
+    (origin) =>
+      origin === undefined ||
+      (requestingUrl.startsWith('file:') && (origin === 'file://' || origin === 'file:///')) ||
+      isTrustedRendererUrl(origin)
+  )
+}
+
+function isAuthorizedSender(
+  event: Electron.IpcMainEvent | Electron.IpcMainInvokeEvent,
+  allowed: 'main' | 'overlay' | 'either'
+): boolean {
+  if (!isTrustedRendererFrame(event.senderFrame)) return false
+  return (
+    (allowed !== 'overlay' && mainWindow?.webContents === event.sender) ||
+    (allowed !== 'main' && captionOverlay?.isWebContents(event.sender) === true)
+  )
+}
+
+function requireSender(event: Electron.IpcMainInvokeEvent, allowed: 'main' | 'overlay'): void {
+  if (!isAuthorizedSender(event, allowed)) throw new Error('Unauthorized IPC sender')
+}
 
 function getErrorMessage(error: unknown): string {
   if (error instanceof Error) {
@@ -122,7 +160,9 @@ function createWindow(): void {
     ...(process.platform === 'linux' ? { icon } : {}),
     webPreferences: {
       preload: PRELOAD_PATH,
-      sandbox: false
+      sandbox: true,
+      contextIsolation: true,
+      nodeIntegration: false
     }
   })
 
@@ -132,17 +172,12 @@ function createWindow(): void {
     window.show()
   })
 
-  // The overlay has no controls of its own, so it goes away with the window that drives it.
+  // The overlay goes away with the window that drives it.
   window.on('closed', () => {
     if (mainWindow === window) {
       mainWindow = null
     }
     captionOverlay?.destroy()
-  })
-
-  window.webContents.setWindowOpenHandler((details) => {
-    shell.openExternal(details.url)
-    return { action: 'deny' }
   })
 
   loadRendererPage(window)
@@ -153,6 +188,25 @@ function createWindow(): void {
 // Some APIs can only be used after this event occurs.
 app.whenReady().then(() => {
   loadLocalEnv()
+
+  session.defaultSession.setPermissionCheckHandler(
+    (webContents, permission, requestingOrigin, details) =>
+      permission === 'media' &&
+      details.mediaType === 'audio' &&
+      isTrustedMediaSource(webContents, details, requestingOrigin)
+  )
+  session.defaultSession.setPermissionRequestHandler(
+    (webContents, permission, callback, details) => {
+      callback(
+        permission === 'media' &&
+          'mediaTypes' in details &&
+          Array.isArray(details.mediaTypes) &&
+          details.mediaTypes.length > 0 &&
+          details.mediaTypes.every((type) => type === 'audio') &&
+          isTrustedMediaSource(webContents, details)
+      )
+    }
+  )
 
   // Set app user model id for windows
   electronApp.setAppUserModelId('com.electron')
@@ -165,6 +219,7 @@ app.whenReady().then(() => {
   })
 
   ipcMain.handle('translation:start', async (event, request: CaptionStartRequest) => {
+    requireSender(event, 'main')
     await stopActiveSession()
 
     const { appAudio } = request
@@ -195,7 +250,8 @@ app.whenReady().then(() => {
 
   ipcMain.handle(
     'capture:list-apps',
-    async (): Promise<{ supported: boolean; apps: CaptureApp[] }> => {
+    async (event): Promise<{ supported: boolean; apps: CaptureApp[] }> => {
+      requireSender(event, 'main')
       if (!isAppAudioCaptureSupported()) {
         return { supported: false, apps: [] }
       }
@@ -204,17 +260,23 @@ app.whenReady().then(() => {
     }
   )
 
-  ipcMain.on('translation:audio-chunk', (_event, chunk: AudioChunk) => {
+  ipcMain.on('translation:audio-chunk', (event, chunk: AudioChunk) => {
+    if (!isAuthorizedSender(event, 'main')) return
     activeTranslation?.sendAudio(Buffer.from(chunk.pcm16Base64, 'base64'))
   })
 
-  ipcMain.on('translation:mic-audio-chunk', (_event, chunk: AudioChunk) => {
+  ipcMain.on('translation:mic-audio-chunk', (event, chunk: AudioChunk) => {
+    if (!isAuthorizedSender(event, 'main')) return
     activeTranslation?.sendMicAudio(Buffer.from(chunk.pcm16Base64, 'base64'))
   })
 
-  ipcMain.handle('translation:provider', () => getCaptionProvider())
+  ipcMain.handle('translation:provider', (event) => {
+    requireSender(event, 'main')
+    return getCaptionProvider()
+  })
 
-  ipcMain.handle('translation:stop', async () => {
+  ipcMain.handle('translation:stop', async (event) => {
+    requireSender(event, 'main')
     const session = await stopActiveSession()
 
     return {
@@ -223,19 +285,22 @@ app.whenReady().then(() => {
     }
   })
 
-  ipcMain.handle('transcripts:open-folder', async () => {
+  ipcMain.handle('transcripts:open-folder', async (event) => {
+    requireSender(event, 'main')
     const directory = getTranscriptsDirectory()
     await mkdir(directory, { recursive: true })
     return shell.openPath(directory)
   })
 
-  ipcMain.handle('translation:translate-text', (_event, request: TextTranslationRequest) => {
+  ipcMain.handle('translation:translate-text', (event, request: TextTranslationRequest) => {
+    requireSender(event, 'main')
     return translateJapaneseTextToEnglish(request)
   })
 
   ipcMain.on(
     'translation:translate-text-stream',
     (event, request: TextTranslationStreamRequest) => {
+      if (!isAuthorizedSender(event, 'main')) return
       cancelTextTranslations(event.sender.id)
 
       const controller = new AbortController()
@@ -267,6 +332,7 @@ app.whenReady().then(() => {
   )
 
   ipcMain.on('translation:cancel-text-translation', (event, request?: { requestId?: number }) => {
+    if (!isAuthorizedSender(event, 'main')) return
     cancelTextTranslations(event.sender.id, request?.requestId)
   })
 
@@ -279,23 +345,31 @@ app.whenReady().then(() => {
     }
   )
 
-  ipcMain.on('overlay:set-visible', (_event, visible: boolean) => {
+  ipcMain.on('overlay:set-visible', (event, visible: boolean) => {
+    if (!isAuthorizedSender(event, 'either') || typeof visible !== 'boolean') return
     captionOverlay?.setVisible(visible)
   })
 
-  ipcMain.on('overlay:push-state', (_event, state: CaptionOverlayState) => {
+  ipcMain.on('overlay:push-state', (event, state: CaptionOverlayState) => {
+    if (!isAuthorizedSender(event, 'main')) return
     captionOverlay?.setState(state)
   })
 
-  ipcMain.on('overlay:drag-start', () => {
+  ipcMain.on('overlay:drag-start', (event) => {
+    if (!isAuthorizedSender(event, 'overlay')) return
     captionOverlay?.beginDrag()
   })
 
-  ipcMain.on('overlay:drag-move', (_event, offset: { x: number; y: number }) => {
+  ipcMain.on('overlay:drag-move', (event, offset: { x: number; y: number }) => {
+    if (!isAuthorizedSender(event, 'overlay')) return
+    if (!Number.isFinite(offset?.x) || !Number.isFinite(offset?.y)) return
     captionOverlay?.dragBy(offset.x, offset.y)
   })
 
-  ipcMain.handle('overlay:get-state', () => captionOverlay?.getState() ?? null)
+  ipcMain.handle('overlay:get-state', (event) => {
+    requireSender(event, 'overlay')
+    return captionOverlay?.getState() ?? null
+  })
 
   createWindow()
 
