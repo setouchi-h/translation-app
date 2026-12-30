@@ -1,10 +1,10 @@
 {
-  "name": "frontend",
+  "name": "surtitle",
   "version": "1.0.0",
-  "description": "An Electron application with React and TypeScript",
+  "description": "Real-time translated captions for desktop app audio",
   "main": "./out/main/index.js",
-  "author": "example.com",
-  "homepage": "https://electron-vite.org",
+  "author": "Kazuki Hashimoto",
+  "homepage": "https://github.com/setouchi-h/translation-app",
   "packageManager": "pnpm@11.1.2",
   "scripts": {
     "format": "prettier --write .",
@@ -18,9 +18,9 @@
     "build": "pnpm run typecheck && pnpm run build:native && electron-vite build",
     "postinstall": "electron-builder install-app-deps",
     "build:unpack": "pnpm run build && electron-builder --dir",
-    "build:win": "pnpm run build && electron-builder --win",
-    "build:mac": "pnpm run build:native && electron-vite build && electron-builder --mac",
-    "build:linux": "electron-vite build && electron-builder --linux"
+    "build:win": "pnpm run build && electron-builder --win --publish never",
+    "build:mac": "BUILD_NATIVE_ARCH=universal pnpm run build && electron-builder --mac --publish never",
+    "build:linux": "pnpm run build && electron-builder --linux --publish never"
   },
   "dependencies": {
     "@electron-toolkit/utils": "^4.0.0",
