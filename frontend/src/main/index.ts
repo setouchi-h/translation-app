@@ -7,6 +7,11 @@ import { config as loadEnvFile } from 'dotenv'
 import icon from '../../resources/icon.png?asset'
 import type { AppAudioSelection, CaptureApp, CaptureEvent } from '../shared/capture'
 import type { AudioChunk, CaptionOverlayState, CaptionStartRequest } from '../shared/captions'
+import type {
+  TextTranslationCancelRequest,
+  TextTranslationRequest,
+  TextTranslationStreamRequest
+} from '../shared/textTranslation'
 import { AppAudioCapture, isAppAudioCaptureSupported, listCaptureApps } from './appAudioCapture'
 import { CaptionOverlay } from './captionOverlay'
 import { CaptionSession, getCaptionProvider } from './captionSession'
@@ -16,12 +21,7 @@ import {
   loadRendererPage,
   PRELOAD_PATH
 } from './rendererPage'
-import {
-  translateJapaneseTextToEnglish,
-  streamJapaneseTextToEnglish,
-  type TextTranslationRequest,
-  type TextTranslationStreamRequest
-} from './textTranslation'
+import { translateJapaneseTextToEnglish, streamJapaneseTextToEnglish } from './textTranslation'
 
 let activeTranslation: CaptionSession | null = null
 let activeCapture: AppAudioCapture | null = null
@@ -331,10 +331,13 @@ app.whenReady().then(() => {
     }
   )
 
-  ipcMain.on('translation:cancel-text-translation', (event, request?: { requestId?: number }) => {
-    if (!isAuthorizedSender(event, 'main')) return
-    cancelTextTranslations(event.sender.id, request?.requestId)
-  })
+  ipcMain.on(
+    'translation:cancel-text-translation',
+    (event, request?: TextTranslationCancelRequest) => {
+      if (!isAuthorizedSender(event, 'main')) return
+      cancelTextTranslations(event.sender.id, request?.requestId)
+    }
+  )
 
   captionOverlay = new CaptionOverlay(
     join(app.getPath('userData'), 'caption-overlay.json'),

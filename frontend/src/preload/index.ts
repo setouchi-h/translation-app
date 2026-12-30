@@ -1,5 +1,10 @@
 import { contextBridge, ipcRenderer } from 'electron'
 import type { AudioChunk, CaptionStartRequest } from '../shared/captions'
+import type {
+  TextTranslationCancelRequest,
+  TextTranslationRequest,
+  TextTranslationStreamRequest
+} from '../shared/textTranslation'
 
 /** Listens to a channel from the main process. Calling the result stops listening. */
 function subscribe(channel: string): (callback: (payload: unknown) => void) => () => void {
@@ -25,11 +30,11 @@ const api = {
       ipcRenderer.send('translation:mic-audio-chunk', chunk),
     getProvider: () => ipcRenderer.invoke('translation:provider'),
     onEvent: subscribe('translation:event'),
-    translateText: (request: { text: string }) =>
+    translateText: (request: TextTranslationRequest) =>
       ipcRenderer.invoke('translation:translate-text', request),
-    streamText: (request: { requestId: number; text: string }) =>
+    streamText: (request: TextTranslationStreamRequest) =>
       ipcRenderer.send('translation:translate-text-stream', request),
-    cancelText: (request?: { requestId?: number }) =>
+    cancelText: (request?: TextTranslationCancelRequest) =>
       ipcRenderer.send('translation:cancel-text-translation', request),
     onTextEvent: subscribe('translation:text-event'),
     stop: () => ipcRenderer.invoke('translation:stop')
