@@ -1,5 +1,5 @@
-appId: com.electron.app
-productName: frontend
+appId: com.kazuki-h.surtitle
+productName: Surtitle
 directories:
   buildResources: build
 files:
@@ -7,27 +7,35 @@ files:
   - '!src/*'
   - '!{native,scripts}/*'
   - '!electron.vite.config.{js,ts,mjs,cjs}'
-  - '!{.eslintcache,eslint.config.mjs,.prettierignore,.prettierrc.yaml,dev-app-update.yml,CHANGELOG.md,README.md}'
+  - '!{.eslintcache,eslint.config.mjs,.prettierignore,.prettierrc.yaml,CHANGELOG.md,README.md}'
   - '!{.env,.env.*,.npmrc,pnpm-lock.yaml}'
   - '!{tsconfig.json,tsconfig.node.json,tsconfig.web.json}'
+  - '!**/*.{p8,p12,pfx,mobileprovision}'
 asarUnpack:
   - resources/**
 win:
-  executableName: frontend
+  executableName: surtitle
 nsis:
   artifactName: ${name}-${version}-setup.${ext}
   shortcutName: ${productName}
   uninstallDisplayName: ${productName}
   createDesktopShortcut: always
 mac:
-  entitlementsInherit: build/entitlements.mac.plist
+  category: public.app-category.utilities
+  hardenedRuntime: true
+  entitlements: build/entitlements.mac.plist
+  entitlementsInherit: build/entitlements.mac.inherit.plist
+  target:
+    - target: dmg
+      arch:
+        - universal
   extendInfo:
-    - NSCameraUsageDescription: Application requests access to the device's camera.
-    - NSMicrophoneUsageDescription: Application requests access to the device's microphone.
-    - NSAudioCaptureUsageDescription: Captions are generated from the audio of the apps you choose.
-    - NSDocumentsFolderUsageDescription: Application requests access to the user's Documents folder.
-    - NSDownloadsFolderUsageDescription: Application requests access to the user's Downloads folder.
-  notarize: false
+    NSMicrophoneUsageDescription: Application requests access to the device's microphone.
+    NSAudioCaptureUsageDescription: Captions are generated from the audio of the apps you choose.
+    # Electron's own Info.plist declares these, and the app uses none of them. null removes the key.
+    NSCameraUsageDescription: null
+    NSBluetoothAlwaysUsageDescription: null
+    NSBluetoothPeripheralUsageDescription: null
 dmg:
   artifactName: ${name}-${version}.${ext}
 linux:
@@ -35,13 +43,8 @@ linux:
     - AppImage
     - snap
     - deb
-  maintainer: electronjs.org
+  maintainer: Kazuki Hashimoto
   category: Utility
 appImage:
   artifactName: ${name}-${version}.${ext}
 npmRebuild: false
-publish:
-  provider: generic
-  url: https://example.com/auto-updates
-electronDownload:
-  mirror: https://npmmirror.com/mirrors/electron/
