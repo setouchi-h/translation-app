@@ -7,27 +7,18 @@ import type {
   CaptionSessionInfo,
   CaptionStartRequest
 } from '../shared/captions'
+import type {
+  TextTranslationCancelRequest,
+  TextTranslationEvent,
+  TextTranslationRequest,
+  TextTranslationResult,
+  TextTranslationStreamRequest
+} from '../shared/textTranslation'
 
 type TranslationStopResult = {
   stopped: boolean
   stoppedAt: string
 }
-
-type TextTranslationResult = {
-  text: string
-  model: string
-}
-
-type TextTranslationStreamRequest = {
-  requestId: number
-  text: string
-}
-
-type TextTranslationEvent =
-  | { type: 'started'; requestId: number; model: string }
-  | { type: 'delta'; requestId: number; delta: string }
-  | { type: 'done'; requestId: number; text: string; model: string }
-  | { type: 'error'; requestId: number; message: string }
 
 type AppAPI = {
   translation: {
@@ -36,9 +27,9 @@ type AppAPI = {
     sendMicAudioChunk: (chunk: AudioChunk) => void
     getProvider: () => Promise<CaptionProvider>
     onEvent: (callback: (event: CaptionSessionEvent) => void) => () => void
-    translateText: (request: { text: string }) => Promise<TextTranslationResult>
+    translateText: (request: TextTranslationRequest) => Promise<TextTranslationResult>
     streamText: (request: TextTranslationStreamRequest) => void
-    cancelText: (request?: { requestId?: number }) => void
+    cancelText: (request?: TextTranslationCancelRequest) => void
     onTextEvent: (callback: (event: TextTranslationEvent) => void) => () => void
     stop: () => Promise<TranslationStopResult>
   }

@@ -3,6 +3,7 @@ import type { CaptureEvent } from '../../shared/capture'
 import { AppPicker } from './components/AppPicker'
 import { startPcmPipeline, type PcmPipeline } from './audio/pcmPipeline'
 import type { CaptionChannel, CaptionEntry, CaptionSessionEvent } from '../../shared/captions'
+import type { TextTranslationEvent } from '../../shared/textTranslation'
 import { CaptionTimeline } from './components/CaptionTimeline'
 import { useCaptionOverlay } from './hooks/useCaptionOverlay'
 import { APP_SOURCES, useInputSource } from './hooks/useInputSource'
@@ -15,12 +16,6 @@ type TextTranslationStatus = 'idle' | 'waiting' | 'translating' | 'translated' |
 type LoadAudioInputsOptions = {
   keepStatusText?: boolean
 }
-
-type TextTranslationEvent =
-  | { type: 'started'; requestId: number; model: string }
-  | { type: 'delta'; requestId: number; delta: string }
-  | { type: 'done'; requestId: number; text: string; model: string }
-  | { type: 'error'; requestId: number; message: string }
 
 const LANGUAGES = [
   { value: 'ja', label: 'Japanese' },

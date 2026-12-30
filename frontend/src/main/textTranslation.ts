@@ -1,3 +1,10 @@
+import type {
+  TextTranslationEvent,
+  TextTranslationRequest,
+  TextTranslationResult,
+  TextTranslationStreamRequest
+} from '../shared/textTranslation'
+
 const TEXT_TRANSLATION_URL = 'https://api.openai.com/v1/responses'
 const DEFAULT_TEXT_TRANSLATION_MODEL = 'gpt-6-luna'
 
@@ -6,25 +13,6 @@ const DEFAULT_TEXT_TRANSLATION_MODEL = 'gpt-6-luna'
 function getTextTranslationModel(): string {
   return process.env.OPENAI_TEXT_TRANSLATION_MODEL || DEFAULT_TEXT_TRANSLATION_MODEL
 }
-
-export type TextTranslationRequest = {
-  text: string
-}
-
-export type TextTranslationStreamRequest = TextTranslationRequest & {
-  requestId: number
-}
-
-export type TextTranslationResult = {
-  text: string
-  model: string
-}
-
-export type TextTranslationStreamEvent =
-  | { type: 'started'; requestId: number; model: string }
-  | { type: 'delta'; requestId: number; delta: string }
-  | { type: 'done'; requestId: number; text: string; model: string }
-  | { type: 'error'; requestId: number; message: string }
 
 type ResponsesApiContentItem = {
   type?: unknown
@@ -205,7 +193,7 @@ function readStreamError(event: ResponsesApiStreamEvent): string | null {
 
 export async function streamJapaneseTextToEnglish(
   request: TextTranslationStreamRequest,
-  onEvent: (event: TextTranslationStreamEvent) => void,
+  onEvent: (event: TextTranslationEvent) => void,
   signal?: AbortSignal
 ): Promise<void> {
   const apiKey = process.env.OPENAI_API_KEY
