@@ -25,6 +25,7 @@ import { translateJapaneseTextToEnglish, streamJapaneseTextToEnglish } from './t
 
 let activeTranslation: CaptionSession | null = null
 let activeCapture: AppAudioCapture | null = null
+let stoppingSession: Promise<CaptionSession | null> | null = null
 let isQuittingAfterStop = false
 let mainWindow: BrowserWindow | null = null
 let captionOverlay: CaptionOverlay | null = null
@@ -89,16 +90,29 @@ function cancelTextTranslations(webContentsId: number, requestId?: number): void
 }
 
 /** Stops the audio first so the session can deliver the tail of what was already sent. */
-async function stopActiveSession(): Promise<CaptionSession | null> {
+function stopActiveSession(): Promise<CaptionSession | null> {
+  if (stoppingSession) return stoppingSession
+
   const capture = activeCapture
   const session = activeTranslation
+  if (!capture && !session) return Promise.resolve(null)
+
   activeCapture = null
   activeTranslation = null
 
-  await capture?.stop()
-  await session?.stop()
+  // Keep the drain visible to before-quit even after detaching the active session.
+  stoppingSession = (async () => {
+    try {
+      await capture?.stop()
+    } finally {
+      await session?.stop()
+    }
+    return session
+  })().finally(() => {
+    stoppingSession = null
+  })
 
-  return session
+  return stoppingSession
 }
 
 function startAppAudioCapture(
@@ -167,13 +181,25 @@ function createWindow(): void {
   })
 
   mainWindow = window
+  const { webContents } = window
+  const webContentsId = webContents.id
 
   window.on('ready-to-show', () => {
     window.show()
   })
 
-  // The overlay goes away with the window that drives it.
+  const stopWindowWork = (): void => {
+    cancelTextTranslations(webContentsId)
+    if (mainWindow === window && (activeTranslation || activeCapture)) {
+      void stopActiveSession()
+    }
+  }
+  webContents.on('render-process-gone', stopWindowWork)
+  webContents.on('did-navigate', stopWindowWork)
+
+  // The overlay and any active session go away with the window that drives them.
   window.on('closed', () => {
+    stopWindowWork()
     if (mainWindow === window) {
       mainWindow = null
     }
@@ -220,7 +246,15 @@ app.whenReady().then(() => {
 
   ipcMain.handle('translation:start', async (event, request: CaptionStartRequest) => {
     requireSender(event, 'main')
+    const isWindowOpen = (): boolean =>
+      !event.sender.isDestroyed() &&
+      mainWindow?.webContents === event.sender &&
+      !isQuittingAfterStop
+
     await stopActiveSession()
+    if (!isWindowOpen()) {
+      throw new Error('Translation start canceled.')
+    }
 
     const { appAudio } = request
     if (appAudio && !isAppAudioCaptureSupported()) {
@@ -233,17 +267,21 @@ app.whenReady().then(() => {
     try {
       const info = await session.start()
 
-      // Another start or a stop may have replaced this session while it was connecting.
-      if (appAudio && activeTranslation === session) {
+      // Another start, a stop, or closing the window may have ended this session while connecting.
+      if (!isWindowOpen() || activeTranslation !== session) {
+        throw new Error('Translation start canceled.')
+      }
+      if (appAudio) {
         activeCapture = startAppAudioCapture(appAudio, session, event.sender)
       }
 
       return info
     } catch (error) {
       if (activeTranslation === session) {
-        activeTranslation = null
+        await stopActiveSession()
+      } else {
+        await session.stop()
       }
-      await session.stop()
       throw error
     }
   })
@@ -385,11 +423,12 @@ app.whenReady().then(() => {
 
 // Let a running session flush its transcript before the app exits.
 app.on('before-quit', (event) => {
-  if ((!activeTranslation && !activeCapture) || isQuittingAfterStop) {
+  if (!activeTranslation && !activeCapture && !stoppingSession) {
     return
   }
 
   event.preventDefault()
+  if (isQuittingAfterStop) return
   isQuittingAfterStop = true
 
   void stopActiveSession().finally(() => app.quit())
