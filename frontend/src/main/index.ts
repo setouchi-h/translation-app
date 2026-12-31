@@ -14,7 +14,7 @@ import type {
 } from '../shared/textTranslation'
 import { AppAudioCapture, isAppAudioCaptureSupported, listCaptureApps } from './appAudioCapture'
 import { CaptionOverlay } from './captionOverlay'
-import { CaptionSession, getCaptionProvider } from './captionSession'
+import { CaptionSession } from './captionSession'
 import {
   isTrustedRendererFrame,
   isTrustedRendererUrl,
@@ -306,11 +306,6 @@ app.whenReady().then(() => {
   ipcMain.on('translation:mic-audio-chunk', (event, chunk: AudioChunk) => {
     if (!isAuthorizedSender(event, 'main')) return
     activeTranslation?.sendMicAudio(Buffer.from(chunk.pcm16Base64, 'base64'))
-  })
-
-  ipcMain.handle('translation:provider', (event) => {
-    requireSender(event, 'main')
-    return getCaptionProvider()
   })
 
   ipcMain.handle('translation:stop', async (event) => {

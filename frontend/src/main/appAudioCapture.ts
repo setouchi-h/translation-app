@@ -5,7 +5,7 @@ import { join } from 'path'
 import type { Readable } from 'stream'
 import type { AppAudioSelection, AppAudioStatus, CaptureApp } from '../shared/capture'
 
-// The helper writes 24 kHz mono PCM16, the format both speech services take. 100 ms of it:
+// The helper writes 24 kHz mono PCM16, the format Soniox takes. 100 ms of it:
 const CHUNK_BYTES = 4800
 const LIST_TIMEOUT_MS = 5000
 const STOP_TIMEOUT_MS = 2000

@@ -2,7 +2,6 @@ import type { CaptureApp, CaptureEvent } from '../shared/capture'
 import type {
   AudioChunk,
   CaptionOverlayState,
-  CaptionProvider,
   CaptionSessionEvent,
   CaptionSessionInfo,
   CaptionStartRequest
@@ -25,7 +24,6 @@ type AppAPI = {
     start: (request: CaptionStartRequest) => Promise<CaptionSessionInfo>
     sendAudioChunk: (chunk: AudioChunk) => void
     sendMicAudioChunk: (chunk: AudioChunk) => void
-    getProvider: () => Promise<CaptionProvider>
     onEvent: (callback: (event: CaptionSessionEvent) => void) => () => void
     translateText: (request: TextTranslationRequest) => Promise<TextTranslationResult>
     streamText: (request: TextTranslationStreamRequest) => void

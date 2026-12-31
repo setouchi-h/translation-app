@@ -28,7 +28,6 @@ const api = {
     sendAudioChunk: (chunk: AudioChunk) => ipcRenderer.send('translation:audio-chunk', chunk),
     sendMicAudioChunk: (chunk: AudioChunk) =>
       ipcRenderer.send('translation:mic-audio-chunk', chunk),
-    getProvider: () => ipcRenderer.invoke('translation:provider'),
     onEvent: subscribe('translation:event'),
     translateText: (request: TextTranslationRequest) =>
       ipcRenderer.invoke('translation:translate-text', request),

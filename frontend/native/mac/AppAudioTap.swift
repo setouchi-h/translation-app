@@ -15,7 +15,7 @@ import CoreAudio
 import Darwin
 import Foundation
 
-/// The rate both speech services take, so nothing downstream has to resample.
+/// The rate Soniox takes, so nothing downstream has to resample.
 let outputSampleRate = 24_000.0
 let chunkMilliseconds = 100
 /// Longer than the interval between audio callbacks, so silence never lands inside live audio.
