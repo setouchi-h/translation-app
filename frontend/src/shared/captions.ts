@@ -25,14 +25,11 @@ export type CaptionOverlayState = {
   showSource: boolean
 }
 
-export type CaptionProvider = 'soniox' | 'openai'
-
 export type CaptionStartRequest = {
-  inputDeviceId: string
   targetLanguage: string
   saveTranscript?: boolean
   /**
-   * Also transcribe the user's microphone, sent as separate audio chunks. Needs Soniox.
+   * Also transcribe the user's microphone, sent as separate audio chunks.
    * `language` is the one language spoken into it, or null to identify it automatically,
    * which goes wrong on short or accented speech.
    */
@@ -45,7 +42,6 @@ export type CaptionSessionInfo = {
   id: string
   targetLanguage: string
   startedAt: string
-  provider: CaptionProvider
   transcriptPath: string | null
 }
 
@@ -54,10 +50,12 @@ export type AudioChunk = {
   pcm16Base64: string
 }
 
-/** Which utterance a snapshot belongs to. Present when the provider splits speech into utterances (Soniox). */
+/** Which utterance a snapshot belongs to, so its transcript and translation can be paired. */
 export type CaptionUtteranceRef = {
-  utteranceId?: number
-  speaker?: string | null
+  /** Increases by one per utterance. Each channel numbers its own. */
+  utteranceId: number
+  /** Null when the speaker is not identified. */
+  speaker: string | null
   /** Left out for the audio being listened to. */
   channel?: CaptionChannel
 }
@@ -65,12 +63,8 @@ export type CaptionUtteranceRef = {
 /** Sent to the renderer while a caption session runs. */
 export type CaptionSessionEvent =
   | { type: 'connected'; sessionId: string }
-  | { type: 'input-transcript-delta'; delta: string; elapsedMs?: number }
   | ({ type: 'input-transcript-snapshot'; text: string } & CaptionUtteranceRef)
-  | { type: 'input-transcript-done' }
-  | { type: 'output-transcript-delta'; delta: string; elapsedMs?: number }
   | ({ type: 'output-transcript-snapshot'; text: string } & CaptionUtteranceRef)
-  | { type: 'output-transcript-done' }
   | { type: 'warning'; message: string }
   | { type: 'error'; message: string }
-  | { type: 'closed'; code: number; reason: string }
+  | { type: 'closed'; reason: string }

@@ -49,12 +49,8 @@ export type LiveUtteranceRef = {
 export type UtteranceAssemblerCallbacks = {
   /** Text of the utterance being spoken right now, including words that may still change. */
   onLiveText: (text: string, utterance: LiveUtteranceRef) => void
-  /** The speaker finished the current utterance; the next live text starts a new one. */
-  onSourceEnded: () => void
   /** Translation of the current utterance so far, including words that may still change. */
   onLiveTranslation: (text: string, utterance: LiveUtteranceRef) => void
-  /** The translation of the current utterance is complete; the next one starts a new caption. */
-  onTranslationEnded: () => void
   /** An utterance is complete, with whatever translation arrived for it. */
   onUtterance: (utterance: SourceUtterance) => void
 }
@@ -149,13 +145,9 @@ export class UtteranceAssembler {
     if (!utterance.ended) {
       this.emitLiveText(utterance.source, utterance)
       this.lastLiveText = ''
-      this.callbacks.onSourceEnded()
     }
 
-    if (this.lastLiveTranslation) {
-      this.lastLiveTranslation = ''
-      this.callbacks.onTranslationEnded()
-    }
+    this.lastLiveTranslation = ''
 
     const source = utterance.source.trim()
     const translation = utterance.translation.trim()
@@ -242,7 +234,6 @@ export class UtteranceAssembler {
       this.emitLiveText(this.current.source, this.current)
       this.current.ended = true
       this.lastLiveText = ''
-      this.callbacks.onSourceEnded()
     }
   }
 }

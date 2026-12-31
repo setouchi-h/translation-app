@@ -2,7 +2,7 @@
 
 ## 目的
 
-Discord の native app で通話しているときに、PC上で相手の音声を拾い、OpenAI Realtime Translation を使って翻訳字幕のみを画面に表示する。
+Discord の native app で通話しているときに、PC上で相手の音声を拾い、Soniox のリアルタイム文字起こしと翻訳を使って翻訳字幕のみを画面に表示する。
 
 音声翻訳の再生は不要。字幕だけでよい。
 
@@ -51,7 +51,7 @@ Tauri も候補だったが、WebView の音声入力まわりが OS 依存に�
 - アプリ単位でしか分けられない。ブラウザはタブごとに分離できず、ゲーム内ボイスチャットは声とゲーム音を分離できない
 - Windows は未対応（下の仮想オーディオ方式を使う）
 
-### 自分のマイクの文字起こし（任意、Soniox のみ）
+### 自分のマイクの文字起こし（任意）
 
 相手の音声とは別に、自分の声も文字起こしして会話の両側を残せる。
 
@@ -60,7 +60,7 @@ Tauri も候補だったが、WebView の音声入力まわりが OS 依存に�
 - 自分の声は翻訳しない。原文だけを「You」として字幕に並べ、保存ファイルには `channel: "me"` で記録する
 - フローティング字幕には出さない（相手の字幕を追うためのもの）
 - 保存ファイルの行は書き込み順で、時系列順とは限らない（相手の発話は翻訳を待ってから書く）。各発話の `t` が発話開始の時刻なので、会話順に読むときは `t` で並べる
-- 相手用とは別の Soniox ストリームを翻訳なしで張るため、`SONIOX_API_KEY` が必要。OpenAI へのフォールバック時は選べない
+- 相手用とは別の Soniox ストリームを翻訳なしで張る
 - スピーカーで聞いていると相手の声がマイクに入り、自分の発話として二重に出る。ヘッドホンを使う
 
 実装:
@@ -97,7 +97,7 @@ macOS の例:
 - 透明または半透明の字幕オーバーレイ
 - 翻訳字幕のライブ表示
 - 直前字幕の履歴表示
-- APIキー入力、または `OPENAI_API_KEY` 環境変数利用
+- `SONIOX_API_KEY` 環境変数（または `.env` / `.env.local`）利用（日本語から英語へのテキスト翻訳には `OPENAI_API_KEY`）
 - 音声出力なし
 
 ## 非MVP
@@ -109,7 +109,6 @@ macOS の例:
 - 翻訳音声の再生
 - 翻訳音声を Discord に戻す
 - Zoom 対応
-- 話者分離
 - Windows でのアプリ音声の直接取得
 - 配布用 notarization / signing
 
@@ -117,10 +116,10 @@ macOS の例:
 
 Electron main process:
 
-- OpenAI API キー管理
-- OpenAI Realtime Translation WebSocket 接続
-- renderer から受け取った音声 chunk を Realtime API へ送信
-- 翻訳テキスト delta を renderer へ返す
+- API キー管理（ライブ字幕は `SONIOX_API_KEY`、テキスト翻訳は `OPENAI_API_KEY`）
+- Soniox のリアルタイム文字起こし WebSocket 接続
+- renderer から受け取った音声 chunk を Soniox へ送信
+- 発話ごとの原文と翻訳を renderer へ返す
 
 Electron renderer:
 
@@ -131,16 +130,30 @@ Electron renderer:
 - PCM16 base64 へ変換
 - 字幕表示
 
+## Soniox 側
+
+ライブ字幕は Soniox だけを使う。`SONIOX_API_KEY` が必須。
+
+- Soniox のリアルタイム文字起こし（WebSocket）
+- model: `stt-rt-v6`
+- 翻訳は同じストリームで受け取る（`one_way`、翻訳先言語を指定）
+
+原文と翻訳は発話単位に区切られて届く。
+発話ごとの最新の原文と翻訳を UI に表示する。
+音声は再生しない。
+
+実装:
+
+- `frontend/src/main/sonioxTranscription.ts`: Soniox との接続と、トークン列から発話への組み立て
+- `frontend/src/main/captionSession.ts`: 相手用（と任意でマイク用）の Soniox セッションを持ち、イベントと保存ファイルの記録を出す
+
 ## OpenAI 側
 
-使用想定:
+ライブ字幕には使わない。日本語から英語へのテキスト翻訳にだけ使う。
 
-- OpenAI Realtime Translation
-- model: `gpt-realtime-translate`
-
-字幕だけ使う。
-翻訳音声イベントは再生しない。
-翻訳 transcript delta を UI に表示する。
+- OpenAI Responses API
+- `OPENAI_API_KEY` が必要。モデルは `OPENAI_TEXT_TRANSLATION_MODEL` で変えられる
+- 実装: `frontend/src/main/textTranslation.ts`
 
 ## 重要な設計注意
 
@@ -155,7 +168,7 @@ Electron renderer:
 1. Electron で仮想オーディオ入力を列挙できるか
 2. BlackHole / Loopback の音声を `getUserMedia()` で取得できるか
 3. AudioWorklet で安定して PCM16 chunk を作れるか
-4. OpenAI Realtime Translation に送って字幕 delta が返るか
+4. Soniox に送って原文と翻訳の字幕が返るか
 5. 字幕表示の遅延が実用範囲か
 
 ## 推奨する最初の成果物
@@ -176,9 +189,4 @@ Electron renderer:
 
 ## docs
 
-<https://developers.openai.com/cookbook/examples/voice_solutions/realtim>
-
-## docs
-
-<https://developers.openai.com/cookbook/examples/voice_solutions/realtime_translation_guide>
-<https://github.com/openai/openai-cookbook/blob/main/examples/voice_solutions/realtime_translation_guide.mdx>
+<https://soniox.com/docs>

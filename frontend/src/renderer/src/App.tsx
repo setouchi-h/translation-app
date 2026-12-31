@@ -39,24 +39,6 @@ function loadTogglePreference(key: string): boolean {
 
 type CaptionStream = 'source' | 'translation'
 
-/**
- * Numbers the segments of a stream that carries no utterance ids. The nth source segment
- * and the nth translation segment get the same key, which pairs them into one entry.
- */
-type SegmentCounter = { index: number; open: boolean }
-
-function segmentKey(counter: SegmentCounter): string {
-  counter.open = true
-  return `s${counter.index}`
-}
-
-function closeSegment(counter: SegmentCounter): void {
-  if (counter.open) {
-    counter.open = false
-    counter.index += 1
-  }
-}
-
 function updateCaptionEntry(
   entries: CaptionEntry[],
   key: string,
@@ -100,10 +82,6 @@ function App(): React.JSX.Element {
   const [isTextComposing, setIsTextComposing] = useState(false)
   const streamsRef = useRef<MediaStream[]>([])
   const pipelinesRef = useRef<PcmPipeline[]>([])
-  const segmentCountersRef = useRef<Record<CaptionStream, SegmentCounter>>({
-    source: { index: 0, open: false },
-    translation: { index: 0, open: false }
-  })
   const textTranslationRequestRef = useRef(0)
   const sourceLabelRef = useRef('')
 
@@ -232,14 +210,9 @@ function App(): React.JSX.Element {
           })
         : null
 
-      segmentCountersRef.current = {
-        source: { index: 0, open: false },
-        translation: { index: 0, open: false }
-      }
       setCaptionEntries([])
 
       const session = await window.api.translation.start({
-        inputDeviceId: input.source || 'default',
         targetLanguage,
         saveTranscript,
         microphone: micStream ? { language: input.micLanguage || null } : undefined,
@@ -306,38 +279,23 @@ function App(): React.JSX.Element {
         }
 
         if (
-          event.type === 'input-transcript-delta' ||
           event.type === 'input-transcript-snapshot' ||
-          event.type === 'output-transcript-delta' ||
           event.type === 'output-transcript-snapshot'
         ) {
-          const stream: CaptionStream = event.type.startsWith('input') ? 'source' : 'translation'
-          const utterance = 'utteranceId' in event ? event : null
-          const channel = utterance?.channel ?? 'them'
+          const stream: CaptionStream =
+            event.type === 'input-transcript-snapshot' ? 'source' : 'translation'
+          const channel = event.channel ?? 'them'
           // Each channel numbers its own utterances.
-          const key =
-            utterance?.utteranceId !== undefined
-              ? `${channel === 'me' ? 'me-' : ''}u${utterance.utteranceId}`
-              : segmentKey(segmentCountersRef.current[stream])
+          const key = `${channel === 'me' ? 'me-' : ''}u${event.utteranceId}`
           const startedAt = Date.now()
 
           setCaptionEntries((current) =>
             updateCaptionEntry(current, key, channel, startedAt, (entry) => ({
               ...entry,
-              speaker: utterance?.speaker ?? entry.speaker,
-              [stream]: 'delta' in event ? entry[stream] + event.delta : event.text
+              speaker: event.speaker ?? entry.speaker,
+              [stream]: event.text
             }))
           )
-          return
-        }
-
-        if (event.type === 'input-transcript-done') {
-          closeSegment(segmentCountersRef.current.source)
-          return
-        }
-
-        if (event.type === 'output-transcript-done') {
-          closeSegment(segmentCountersRef.current.translation)
           return
         }
 
@@ -528,22 +486,17 @@ function App(): React.JSX.Element {
           <select
             value={input.micDeviceId}
             onChange={(event) => input.selectMic(event.target.value)}
-            disabled={isBusy || !input.isMicSupported}
-            title={
-              input.isMicSupported
-                ? 'Transcribes your own voice next to the captions. Use headphones, or the speakers are picked up as you.'
-                : 'Needs SONIOX_API_KEY.'
-            }
+            disabled={isBusy}
+            title="Transcribes your own voice next to the captions. Use headphones, or the speakers are picked up as you."
           >
-            <option value="">{input.isMicSupported ? 'Off' : 'Needs Soniox'}</option>
-            {input.isMicSupported &&
-              input.audioInputs
-                .filter((device) => device.deviceId && device.deviceId !== input.source)
-                .map((device, index) => (
-                  <option key={device.deviceId} value={device.deviceId}>
-                    {device.label || `Audio input ${index + 1}`}
-                  </option>
-                ))}
+            <option value="">Off</option>
+            {input.audioInputs
+              .filter((device) => device.deviceId && device.deviceId !== input.source)
+              .map((device, index) => (
+                <option key={device.deviceId} value={device.deviceId}>
+                  {device.label || `Audio input ${index + 1}`}
+                </option>
+              ))}
           </select>
         </label>
 
